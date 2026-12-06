@@ -2,7 +2,7 @@
 // @name         CatWar — Скриншот истории
 // @namespace    catwar-history-screenshot
 // @version      1.1.8
-// @description  Скриншот истории CatWar с бейджем времени по МСК. v1.1.8: кнопки вынесены из прокручиваемого блока — стоят рядом с надписью «История» и не уезжают при прокрутке.
+// @description  Скриншот истории CatWar с бейджем времени по МСК. v1.1.8: кнопки вынесены из прокручиваемого блока — размещаются рядом с надписью «История», вне прокрутки.
 // @author       кошечка
 // @match        https://catwar.su/cw3/*
 // @match        https://catwar.su/cw3
@@ -666,6 +666,8 @@ function takeScreenshot(btn, mode) {
 function buildGroup() {
   const group = document.createElement('span');
   group.id = GROUP_ID;
+  // Клик по кнопкам не должен триггерить обработчики родителя (заголовка).
+  group.addEventListener('click', (e) => e.stopPropagation());
   group.style.cssText = 'display: inline-flex; align-items: center; gap: 0; margin-left: 10px; vertical-align: middle;';
   const btnFull = document.createElement('button');
   btnFull.type = 'button'; btnFull.textContent = '📸'; btnFull.title = 'Скриншот всей истории.';
@@ -681,30 +683,117 @@ function buildGroup() {
   return group;
 }
 
+// v1.1.8: после обновления дизайна кнопки оказались внутри прокручиваемого
+// блока истории и уезжали наверх при прокрутке. Теперь ищем надпись
+// «История» ВНЕ прокручиваемого блока и ставим кнопки рядом с ней; если не
+// находим — размещаем кнопки сразу над блоком (тоже вне прокрутки).
+
+function ownText(el) {
+  let s = '';
+  for (const n of el.childNodes) {
+    if (n.nodeType === 3) s += n.textContent;
+  }
+  return s.replace(/\s+/g, ' ').trim();
+}
+
+function allText(el) {
+  return (el.textContent || '').replace(/\s+/g, ' ').trim();
+}
+
+// Возвращает 'exact' / 'prefix', если элемент похож на надпись «История»,
+// или null. Элементы внутри прокручиваемого блока не рассматриваются.
+function labelMatch(el, historyBlock) {
+  if (!el || el === historyBlock || el.nodeType !== 1) return null;
+  if (historyBlock && historyBlock.contains(el)) return null;
+  const all = allText(el);
+  if (ownText(el) === 'История' || all === 'История') return 'exact';
+  if (all.length <= 40 && all.indexOf('История') === 0) return 'prefix';
+  return null;
+}
+
+// Проверяет элемент и его детей (на один уровень): сначала точное
+// совпадение, потом частичное.
+function tryLabel(el, historyBlock) {
+  let prefix = null;
+  const m = labelMatch(el, historyBlock);
+  if (m === 'exact') return el;
+  if (m === 'prefix') prefix = el;
+  if (el && el.children) {
+    for (const c of el.children) {
+      const cm = labelMatch(c, historyBlock);
+      if (cm === 'exact') return c;
+      if (cm === 'prefix' && !prefix) prefix = c;
+    }
+  }
+  return prefix;
+}
+
+function findHistoryLabel(historyBlock) {
+  if (!historyBlock || !historyBlock.parentNode) return null;
+  // 1) Дети родителя блока, стоящие перед блоком (заголовок обычно рядом).
+  const parent = historyBlock.parentNode;
+  for (const child of parent.children) {
+    if (child === historyBlock) break;
+    const found = tryLabel(child, historyBlock);
+    if (found) return found;
+  }
+  // 2) Соседи ближайших предков (до 3 уровней вверх).
+  let anc = parent;
+  for (let level = 0; anc && anc.nodeType === 1 && anc !== document.body && level < 3; level++) {
+    let sib = anc.previousElementSibling;
+    for (let i = 0; sib && i < 4; i++) {
+      const found = tryLabel(sib, historyBlock);
+      if (found) return found;
+      sib = sib.previousElementSibling;
+    }
+    anc = anc.parentNode;
+  }
+  return null;
+}
+
+function placeGroupFlat(beforeEl) {
+  const wrapper = document.createElement('div');
+  wrapper.style.cssText = 'margin: 0 0 6px 0; text-align: right;';
+  const g = buildGroup();
+  g.id = GROUP_ID_FLAT;
+  wrapper.appendChild(g);
+  beforeEl.parentNode.insertBefore(wrapper, beforeEl);
+  console.log('[CatWar Screenshot] кнопки размещены над блоком истории (вне прокрутки)');
+}
+
 function ensureButton() {
   if (document.getElementById(GROUP_ID) || document.getElementById(GROUP_ID_FLAT)) return;
-  const historyBlock = document.querySelector('#history_block');
   const historyTd = document.querySelector('td#history');
-  // v1.1.8: после обновления дизайна группа кнопок вставлялась первым ребёнком
-  // #history_block — внутрь прокручиваемого блока. При прокрутке вниз кнопки
-  // уезжали наверх вместе с контентом, и снять видимую нижнюю часть было
-  // невозможно. Теперь ставим группу РЯДОМ с надписью «История» и строго ВНЕ
-  // блока прокрутки: подходит только заголовок вне #history_block, а fallback —
-  // сиблинг непосредственно перед #history_block.
-  if (historyTd) {
-    const h2 = historyTd.querySelector('h2');
-    const h2InsideScroll = historyBlock && h2 && historyBlock.contains(h2);
-    if (h2 && !h2InsideScroll && !h2.querySelector('#' + GROUP_ID)) { h2.appendChild(buildGroup()); return; }
+  const historyBlock = document.querySelector('#history_block');
+  // Старая структура: h2 вне прокручиваемого блока.
+  const h2 = historyTd ? historyTd.querySelector('h2') : null;
+  if (h2 && !(historyBlock && historyBlock.contains(h2)) && !h2.querySelector('#' + GROUP_ID)) {
+    h2.appendChild(buildGroup());
+    console.log('[CatWar Screenshot] кнопки добавлены в h2 истории');
+    return;
   }
-  if (historyBlock) {
+  // Новая структура: надпись «История» вне прокручиваемого блока.
+  const label = findHistoryLabel(historyBlock);
+  if (label) {
+    label.appendChild(buildGroup());
+    console.log('[CatWar Screenshot] кнопки добавлены к надписи «История»:',
+                label.tagName + (label.className ? '.' + String(label.className).split(/\s+/).join('.') : ''));
+    return;
+  }
+  // Запасной вариант: сразу над блоком, вне прокручиваемой области.
+  if (historyBlock && historyBlock.parentNode) {
+    placeGroupFlat(historyBlock);
+    return;
+  }
+  // Последний запасной вариант (старое поведение): внутри блока.
+  if (historyBlock && !historyBlock.querySelector('#' + GROUP_ID_FLAT)) {
     const wrapper = document.createElement('div');
     wrapper.style.cssText = 'margin: 0 0 6px 0; text-align: right;';
-    const g = buildGroup(); g.id = GROUP_ID_FLAT;
+    const g = buildGroup();
+    g.id = GROUP_ID_FLAT;
     wrapper.appendChild(g);
-    const host = historyBlock.parentNode;
-    if (host) { host.insertBefore(wrapper, historyBlock); return; }
-    // Совсем крайний случай (некуда вставить сиблингом) — как раньше, первым ребёнком.
     historyBlock.insertBefore(wrapper, historyBlock.firstChild);
+    console.log('[CatWar Screenshot] кнопки добавлены внутрь блока истории (fallback)');
   }
 }
 
