@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         CatWar — Скриншот истории
 // @namespace    catwar-history-screenshot
-// @version      1.1.7
-// @description  Скриншот истории CatWar с бейджем времени по МСК. v1.1.4: автосохранение в папку возвращено — getDirHandle вызывается ДО рендера (пока user gesture активен).
+// @version      1.1.8
+// @description  Скриншот истории CatWar с бейджем времени по МСК. v1.1.8: кнопки вынесены из прокручиваемого блока — стоят рядом с надписью «История» и не уезжают при прокрутке.
 // @author       кошечка
 // @match        https://catwar.su/cw3/*
 // @match        https://catwar.su/cw3
@@ -414,7 +414,7 @@ function takeScreenshot(btn, mode) {
     return;
   }
 
-  console.log('[CatWar Screenshot] v1.1.4 — старт:', mode, 'target=', target);
+  console.log('[CatWar Screenshot] v1.1.8 — старт:', mode, 'target=', target);
   const startTime = Date.now();
 
   const originalLabel = btn.textContent;
@@ -683,17 +683,27 @@ function buildGroup() {
 
 function ensureButton() {
   if (document.getElementById(GROUP_ID) || document.getElementById(GROUP_ID_FLAT)) return;
+  const historyBlock = document.querySelector('#history_block');
   const historyTd = document.querySelector('td#history');
+  // v1.1.8: после обновления дизайна группа кнопок вставлялась первым ребёнком
+  // #history_block — внутрь прокручиваемого блока. При прокрутке вниз кнопки
+  // уезжали наверх вместе с контентом, и снять видимую нижнюю часть было
+  // невозможно. Теперь ставим группу РЯДОМ с надписью «История» и строго ВНЕ
+  // блока прокрутки: подходит только заголовок вне #history_block, а fallback —
+  // сиблинг непосредственно перед #history_block.
   if (historyTd) {
     const h2 = historyTd.querySelector('h2');
-    if (h2 && !h2.querySelector('#' + GROUP_ID)) { h2.appendChild(buildGroup()); return; }
+    const h2InsideScroll = historyBlock && h2 && historyBlock.contains(h2);
+    if (h2 && !h2InsideScroll && !h2.querySelector('#' + GROUP_ID)) { h2.appendChild(buildGroup()); return; }
   }
-  const historyBlock = document.querySelector('#history_block');
-  if (historyBlock && !historyBlock.querySelector('#' + GROUP_ID_FLAT)) {
+  if (historyBlock) {
     const wrapper = document.createElement('div');
     wrapper.style.cssText = 'margin: 0 0 6px 0; text-align: right;';
     const g = buildGroup(); g.id = GROUP_ID_FLAT;
     wrapper.appendChild(g);
+    const host = historyBlock.parentNode;
+    if (host) { host.insertBefore(wrapper, historyBlock); return; }
+    // Совсем крайний случай (некуда вставить сиблингом) — как раньше, первым ребёнком.
     historyBlock.insertBefore(wrapper, historyBlock.firstChild);
   }
 }
